@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 JOBS = {}
 TIMEOUTS = {}  # job name -> seconds, for jobs that set their own
 MAX_ATTEMPTS = {}  # likewise
+# The event loop keeps only weak references to tasks, so one that nobody else
+# holds can be garbage collected before it finishes.
+_background = set()
 _running = None  # the job task `stk worker` is awaiting, for a clean shutdown
 TIMEOUT = 3600
 YEAR = 365 * 24 * 3600  # no job needs longer, and a huge one overflows the claim
@@ -49,6 +52,8 @@ async def run_in_background(coro):
     The task runs in the current event loop, no extra processes, no Redis.
     """
     task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
     task.add_done_callback(_log_task_exception)
     return task
 
