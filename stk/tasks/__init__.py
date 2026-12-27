@@ -17,8 +17,9 @@ import logging
 import signal
 import traceback
 from datetime import datetime, timedelta
+from functools import partial
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, select, update
 
 import stk.extensions as ext
 from stk.tasks.models import Job
@@ -26,12 +27,18 @@ from stk.tasks.models import Job
 logger = logging.getLogger(__name__)
 
 JOBS = {}
+TIMEOUTS = {}  # job name -> seconds, for jobs that set their own
+MAX_ATTEMPTS = {}  # likewise
 _running = None  # the job task `stk worker` is awaiting, for a clean shutdown
 TIMEOUT = 3600
 POLL_SECONDS = 2
 RECOVER_SECONDS = 60
 # A live worker cancels its job at its timeout; the grace covers recording that.
 LEASE_GRACE = timedelta(seconds=60)
+
+
+class JobFailed(Exception):
+    """Raise in a job to fail it for good: rolled back and recorded, never retried."""
 
 
 async def run_in_background(coro):
@@ -99,11 +106,21 @@ async def cleanup_expired_sessions(max_age=timedelta(hours=8)):
         logger.info("Session cleanup complete")
 
 
-def job(fn):
-    """Register an async `fn(session, **payload)` as a durable job named `fn.__name__`."""
+def job(fn=None, *, timeout=None, max_attempts=None):
+    """Register an async `fn(session, **payload)` as a durable job named `fn.__name__`.
+
+    `@job(timeout=60)` replaces the worker's `--timeout` for this job, as its limit
+    and its claim. `@job(max_attempts=1)` never starts it twice by itself.
+    """
+    if fn is None:
+        return partial(job, timeout=timeout, max_attempts=max_attempts)
     if fn.__name__ in JOBS:
         raise ValueError(f"job {fn.__name__!r} is already registered")
     JOBS[fn.__name__] = fn
+    if timeout is not None:
+        TIMEOUTS[fn.__name__] = timeout
+    if max_attempts is not None:
+        MAX_ATTEMPTS[fn.__name__] = max_attempts
     return fn
 
 
@@ -125,7 +142,12 @@ def job_at(when, name, /, **payload):
     elif when.tzinfo is not None:
         # run_after is naive local time, like every datetime stk stores.
         when = when.astimezone().replace(tzinfo=None)
-    return Job(name=name, payload=payload, run_after=when)
+    return Job(
+        name=name,
+        payload=payload,
+        run_after=when,
+        max_attempts=MAX_ATTEMPTS.get(name, 3),
+    )
 
 
 async def enqueue_at(when, name, /, **payload):
@@ -155,10 +177,18 @@ async def run_next(timeout=TIMEOUT):
 
     The job's writes and its `done` mark commit together. A failure rolls the
     job back, records the traceback, and retries after 30s, 60s, ... until
-    `max_attempts`, then leaves it `failed`.
+    `max_attempts`, then leaves it `failed`; `JobFailed` does that at once.
+    `timeout` is for jobs that did not register their own.
     """
     now = datetime.now()
     lease = now + timedelta(seconds=timeout) + LEASE_GRACE
+    if TIMEOUTS:
+        # The row's name is known only inside the claim, so the claim picks the lease.
+        leases = {
+            name: now + timedelta(seconds=seconds) + LEASE_GRACE
+            for name, seconds in TIMEOUTS.items()
+        }
+        lease = case(leases, value=Job.name, else_=lease)
     due = (
         select(Job.id)
         .where(Job.status == "queued", Job.run_after <= now)
@@ -173,7 +203,14 @@ async def run_next(timeout=TIMEOUT):
         update(Job)
         .where(Job.id == due)
         .values(status="running", attempts=Job.attempts + 1, locked_until=lease)
-        .returning(Job.id, Job.name, Job.payload, Job.attempts, Job.max_attempts)
+        .returning(
+            Job.id,
+            Job.name,
+            Job.payload,
+            Job.attempts,
+            Job.max_attempts,
+            Job.locked_until,
+        )
         .execution_options(synchronize_session=False)
     )
     async with ext.async_session_factory() as session:
@@ -182,14 +219,14 @@ async def run_next(timeout=TIMEOUT):
     if claimed is None:
         return False
 
-    job_id, name, payload, attempts, max_attempts = claimed
+    job_id, name, payload, attempts, max_attempts, lease = claimed
     async with ext.async_session_factory() as session:
         try:
             global _running
             _running = asyncio.create_task(JOBS[name](session, **payload))
             try:
                 # wait_for cancels the job itself on timeout or when this is cancelled.
-                await asyncio.wait_for(_running, timeout)
+                await asyncio.wait_for(_running, TIMEOUTS.get(name, timeout))
             finally:
                 _running = None
             done = await session.execute(
@@ -205,13 +242,18 @@ async def run_next(timeout=TIMEOUT):
             await session.commit()
         except asyncio.CancelledError:
             # Stopped by SIGTERM or Ctrl-C: hand it back without spending an attempt.
+            # A single-attempt job may have made its paid call already: never rerun it.
             await session.rollback()
-            await _release(job_id, lease, status="queued", attempts=attempts - 1)
+            if max_attempts == 1:
+                stopped = "worker stopped while the job ran; it allows one attempt"
+                await _release(job_id, lease, status="failed", last_error=stopped)
+            else:
+                await _release(job_id, lease, status="queued", attempts=attempts - 1)
             raise
-        except Exception:
+        except Exception as exc:
             await session.rollback()
             logger.exception("Job %s (%s) failed", job_id, name)
-            retry = attempts < max_attempts
+            retry = attempts < max_attempts and not isinstance(exc, JobFailed)
             await _release(
                 job_id,
                 lease,

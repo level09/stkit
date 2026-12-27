@@ -93,7 +93,7 @@ Run queued durable jobs until stopped (SIGTERM or Ctrl-C).
 
 | Option | Description |
 |---|---|
-| `--timeout` | Seconds a job may run before it is cancelled and retried. |
+| `--timeout` | Seconds a job may run before it is cancelled and retried, unless it sets its own with @job(timeout=...). |
 
 ## Database
 

@@ -13,12 +13,14 @@ class Job(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String(255), nullable=False)
     payload = Column(JSON, nullable=False)
-    # queued -> running -> done | failed; a retry goes back to queued.
+    # queued -> running -> done | failed; a retry goes back to queued. An admin may
+    # cancel a queued job and requeue a failed or cancelled one.
     status = Column(String(16), default="queued", nullable=False)
     attempts = Column(Integer, default=0, nullable=False)
     max_attempts = Column(Integer, default=3, nullable=False)
     run_after = Column(DateTime, default=datetime.now, nullable=False)
-    # Claim deadline: the claimant's timeout plus a grace; past it, `recover` requeues.
+    # Claim deadline: the job's timeout, or the worker's, plus a grace; past it,
+    # `recover` requeues or fails the job.
     locked_until = Column(DateTime, nullable=True)
     last_error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.now, nullable=False)
@@ -27,6 +29,12 @@ class Job(Base):
     )
 
     __table_args__ = (Index("ix_stk_job_status_run_after", "status", "run_after"),)
+
+    @property
+    def stalled(self):
+        """Its worker died: the claim ran out and no other worker has recovered it."""
+        lease = self.locked_until
+        return self.status == "running" and bool(lease) and lease < datetime.now()
 
     def to_dict(self):
         return {
@@ -37,6 +45,9 @@ class Job(Base):
             "attempts": self.attempts,
             "max_attempts": self.max_attempts,
             "run_after": self.run_after.strftime("%Y-%m-%d %H:%M:%S"),
+            "locked_until": self.locked_until
+            and self.locked_until.strftime("%Y-%m-%d %H:%M:%S"),
+            "stalled": self.stalled,
             "last_error": self.last_error,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S"),
             "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S"),

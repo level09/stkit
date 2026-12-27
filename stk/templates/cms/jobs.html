@@ -11,20 +11,24 @@
             </v-btn-toggle>
         </template>
 
-        <stk-table url="/api/jobs" :headers="headers" :params="{status}" empty="Background work shows up here">
+        <stk-table ref="table" url="/api/jobs" :headers="headers" :params="{status}" empty="Background work shows up here">
             <template v-slot:item.status="{ item }">
-                <v-chip size="small" :color="colors[item.status]">${item.status}</v-chip>
+                <v-chip v-if="item.stalled" size="small" color="error">stalled</v-chip>
+                <v-chip v-else size="small" :color="colors[item.status]">${item.status}</v-chip>
             </template>
             <template v-slot:item.attempts="{ item }">
                 ${item.attempts} / ${item.max_attempts}
             </template>
-            <template v-slot:item.details="{ item }">
+            <template v-slot:item.actions="{ item }">
+                <v-btn v-if="item.status === 'queued'" size="small" variant="text" @click="move(item, 'cancel')">Cancel</v-btn>
+                <v-btn v-if="['failed', 'cancelled'].includes(item.status)" size="small" variant="text" @click="move(item, 'retry')">Retry</v-btn>
                 <v-btn size="small" variant="text" color="primary" @click="showDetails(item)">View</v-btn>
             </template>
         </stk-table>
     </stk-page>
 
     <stk-dialog v-model="detailsDialog" :title="`Job ${current?.id}: ${current?.name}`" width="800">
+        <p v-if="current.stalled" class="mb-4">Its worker stopped responding: the claim ran out at ${current.locked_until}. A worker queues it again, or fails it if no attempts are left, within a minute or when its current job ends.</p>
         <div class="text-title-small mb-2">Payload</div>
         <pre class="stk-code mb-4"><code>${JSON.stringify(current.payload, null, 2)}</code></pre>
         <template v-if="current.last_error">
@@ -32,6 +36,8 @@
             <pre class="stk-code"><code>${current.last_error}</code></pre>
         </template>
     </stk-dialog>
+
+    <v-snackbar v-model="snackBar">${snackMessage}</v-snackbar>
 
 {% endblock %} {% block js %}
 
@@ -47,6 +53,8 @@
                 return {
                     status: "",
                     detailsDialog: false,
+                    snackBar: false,
+                    snackMessage: "",
                     current: null,
                     colors: {queued: "info", running: "warning", done: "success", failed: "error"},
 
@@ -56,7 +64,7 @@
                         {title: 'Attempts', key: 'attempts'},
                         {title: 'Run after', key: 'run_after'},
                         {title: 'Updated', key: 'updated_at'},
-                        {title: 'Details', value: 'details'}
+                        {title: '', value: 'actions', align: 'end', cellProps: {class: 'text-no-wrap'}}
                     ]
                 };
             },
@@ -66,6 +74,17 @@
                 showDetails(item) {
                     this.current = item;
                     this.detailsDialog = true;
+                },
+
+                async move(item, action) {
+                    try {
+                        const {data} = await axios.post(`/api/job/${item.id}/${action}`);
+                        this.snackMessage = data.message;
+                    } catch (error) {
+                        this.snackMessage = error.response?.data?.message || 'That did not work. Try again.';
+                    }
+                    this.snackBar = true;
+                    this.$refs.table.refresh();
                 }
             }
         });

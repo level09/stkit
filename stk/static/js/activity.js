@@ -1,7 +1,8 @@
 // Activity log entries as sentences: "Updated user Ann", and what changed under it.
 const stkActivity = {
     // stk logs "User Create" and apps also write "Create CRM request": both read as "Created ...".
-    verbs: {create: 'Created', update: 'Updated', delete: 'Deleted', revoke: 'Revoked', upload: 'Uploaded'},
+    verbs: {create: 'Created', update: 'Updated', delete: 'Deleted', revoke: 'Revoked', upload: 'Uploaded',
+        retry: 'Retried', cancel: 'Cancelled'},
 
     title(action) {
         const words = action.replace(/-[A-Z](?=[a-z])/g, part => part.toLowerCase()).split(' ');

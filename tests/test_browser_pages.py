@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import uvicorn
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import stk
 from stk.settings import Config
+from stk.tasks.models import Job
 from stk.testing import migrated_app
 from stk.user.models import Activity, Role, User
 
@@ -219,6 +220,56 @@ class TableTest(ServedApp):
         self.page.get_by_label("Search").first.fill("MIA")
         first.get_by_text("mia@example.com").wait_for(timeout=5000)
         self.assertEqual(self.page.locator("tbody tr").count(), 1)
+
+
+class JobsTest(ServedApp):
+    def test_an_admin_retries_and_cancels_and_sees_a_stalled_job(self):
+        password = "a-long-enough-password"
+        self.create_admin("admin@example.com", password)
+        url = make_url(self.app.config["SQLALCHEMY_DATABASE_URI"])
+        engine = create_engine(url.set(drivername=url.get_backend_name()))
+        self.addCleanup(engine.dispose)
+        ended = datetime.now() - timedelta(minutes=5)
+        with Session(engine) as session:
+            session.add_all(
+                [
+                    Job(name="broke", payload={}, status="failed", attempts=3),
+                    Job(name="waits", payload={}),
+                    Job(name="lost", payload={}, status="running", locked_until=ended),
+                    Job(name="works", payload={}, status="done"),
+                ]
+            )
+            session.commit()
+        self.sign_in("admin@example.com", password)
+        self.page.goto("/jobs/")
+
+        def row(name):
+            return self.page.locator("tbody tr").filter(has_text=name)
+
+        row("lost").get_by_text("stalled").wait_for(timeout=5000)
+        for name in ("lost", "works"):
+            self.assertEqual(
+                row(name).get_by_role("button").all_inner_texts(), ["View"]
+            )
+        row("broke").get_by_role("button", name="Retry").click()
+        row("broke").get_by_text("queued").wait_for(timeout=5000)
+        row("broke").get_by_text("0 / 3").wait_for(timeout=5000)
+        row("waits").get_by_role("button", name="Cancel").click()
+        row("waits").get_by_text("cancelled").wait_for(timeout=5000)
+        # A worker took this one after the page loaded: say so, and change nothing.
+        with Session(engine) as session:
+            session.query(Job).filter_by(name="broke").update({"status": "running"})
+            session.commit()
+        row("broke").get_by_role("button", name="Cancel").click()
+        self.page.get_by_text("This job is running now").wait_for(timeout=5000)
+        row("broke").get_by_text("running").wait_for(timeout=5000)
+        self.page.goto("/activities/")
+        for text in ("Retried job broke", "Cancelled job waits"):
+            self.page.get_by_role("listitem").filter(has_text=text).wait_for(
+                timeout=5000
+            )
+        with Session(engine) as session:
+            self.assertEqual(session.query(Activity).count(), 2)
 
 
 class ActivityLogTest(ServedApp):

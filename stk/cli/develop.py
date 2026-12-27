@@ -117,7 +117,8 @@ def _require_free_port(host, port):
 @click.option(
     "--timeout",
     default=3600,
-    help="Seconds a job may run before it is cancelled and retried.",
+    help="Seconds a job may run before it is cancelled and retried, unless it sets "
+    "its own with @job(timeout=...).",
 )
 def worker(timeout):
     """Run queued durable jobs until stopped (SIGTERM or Ctrl-C)."""

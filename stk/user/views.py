@@ -14,7 +14,7 @@ from quart_security import (
     user_logged_out,
 )
 from quart_security.password import hash_password_async
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from stk.security import check_password_policy
@@ -333,6 +333,42 @@ async def api_jobs():
 
     response_data = {"items": items, "total": total, "perPage": per_page}
     return Response(json.dumps(response_data), content_type="application/json")
+
+
+async def _move_job(id, action, statuses, **values):
+    """Change a job only from one of `statuses`: a worker may claim it meanwhile."""
+    name = await g.db_session.scalar(
+        update(Job)
+        .where(Job.id == id, Job.status.in_(statuses))
+        .values(**values)
+        .returning(Job.name)
+        .execution_options(synchronize_session=False)
+    )
+    if name is None:
+        job = await g.db_session.get(Job, id)
+        if job is None:
+            return {"message": "Job not found"}, 404
+        return {"message": f"This job is {job.status} now"}, 409
+    await Activity.register(current_user.id, action, {"id": id, "name": name})
+    await g.db_session.commit()
+    return {"message": f"Job {values['status']}"}
+
+
+@bp_user.post("/api/job/<int:id>/retry")
+async def api_job_retry(id):
+    return await _move_job(
+        id,
+        "Job Retry",
+        ("failed", "cancelled"),
+        status="queued",
+        attempts=0,
+        run_after=datetime.datetime.now(),
+    )
+
+
+@bp_user.post("/api/job/<int:id>/cancel")
+async def api_job_cancel(id):
+    return await _move_job(id, "Job Cancel", ("queued",), status="cancelled")
 
 
 # --- Signal Handlers ---

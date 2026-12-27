@@ -6,6 +6,7 @@ import os
 import signal
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from quart import g
 from sqlalchemy import select, update
@@ -13,7 +14,18 @@ from sqlalchemy import select, update
 import stk.extensions as ext
 from stk.app import Stk
 from stk.settings import TestingConfig
-from stk.tasks import enqueue, enqueue_at, job, job_at, recover, run_next, work
+from stk.tasks import (
+    LEASE_GRACE,
+    TIMEOUTS,
+    JobFailed,
+    enqueue,
+    enqueue_at,
+    job,
+    job_at,
+    recover,
+    run_next,
+    work,
+)
 from stk.tasks.models import Job
 from stk.user.models import Activity, Base, User
 from stk.user.views import api_jobs
@@ -61,6 +73,24 @@ async def jobs_test_slow(session):
     await asyncio.sleep(5)
 
 
+@job(timeout=0.05)
+async def jobs_test_short(session):
+    await asyncio.sleep(5)
+
+
+@job(max_attempts=1)
+async def jobs_test_once(session, error=None):
+    if error:
+        raise RuntimeError(error)
+    await asyncio.sleep(5)
+
+
+@job
+async def jobs_test_hopeless(session, user_id):
+    session.add(Activity(user_id=user_id, action="never committed"))
+    raise JobFailed("bad input")
+
+
 class JobTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         calls.clear()
@@ -79,6 +109,11 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
     async def get(self, job_id):
         async with ext.async_session_factory() as db:
             return await db.get(Job, job_id)
+
+    async def set(self, job_id, **values):
+        async with ext.async_session_factory() as db:
+            await db.execute(update(Job).where(Job.id == job_id).values(**values))
+            await db.commit()
 
     async def activities(self):
         async with ext.async_session_factory() as db:
@@ -204,6 +239,77 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         row = await self.get(job_id)
         self.assertEqual(row.status, "queued")
         self.assertIn("TimeoutError", row.last_error)
+
+    async def test_a_job_with_its_own_timeout_ignores_the_workers(self):
+        short = await enqueue("jobs_test_short")
+        with self.assertLogs("stk.tasks", "ERROR"):
+            self.assertTrue(await run_next())
+        self.assertIn("TimeoutError", (await self.get(short)).last_error)
+
+    async def test_the_claim_lasts_as_long_as_the_jobs_own_timeout(self):
+        # Longer than the registered 0.05s, to look at the claim while it runs.
+        with patch.dict(TIMEOUTS, jobs_test_short=5):
+            for name, seconds in [("jobs_test_short", 5), ("jobs_test_slow", 1000)]:
+                with self.subTest(name):
+                    job_id = await enqueue(name)
+                    expected = datetime.now() + timedelta(seconds=seconds) + LEASE_GRACE
+                    task = asyncio.create_task(run_next(timeout=1000))
+                    await asyncio.sleep(0.2)
+                    lease = (await self.get(job_id)).locked_until
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertLess(abs(lease - expected), timedelta(seconds=2))
+                    await self.set(job_id, status="cancelled")
+
+    async def test_max_attempts_is_set_where_the_job_is_registered(self):
+        job_id = await enqueue("jobs_test_once", error="boom")
+        with self.assertLogs("stk.tasks", "ERROR"):
+            self.assertTrue(await run_next())
+        row = await self.get(job_id)
+        self.assertEqual((row.status, row.attempts), ("failed", 1))
+        self.assertEqual(job_at(timedelta(0), "jobs_test_slow").max_attempts, 3)
+
+    async def test_a_single_attempt_job_is_not_rerun_after_the_worker_stops(self):
+        job_id = await enqueue("jobs_test_once")
+        task = asyncio.create_task(run_next())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        row = await self.get(job_id)
+        self.assertEqual((row.status, row.attempts), ("failed", 1))
+        self.assertIn("worker stopped", row.last_error)
+
+    async def test_job_failed_is_never_retried(self):
+        job_id = await enqueue("jobs_test_hopeless", user_id=self.user_id)
+        with self.assertLogs("stk.tasks", "ERROR"):
+            self.assertTrue(await run_next())
+        row = await self.get(job_id)
+        self.assertEqual((row.status, row.attempts), ("failed", 1))
+        self.assertIn("bad input", row.last_error)
+        self.assertNotIn("never committed", await self.activities())
+
+    async def test_only_an_expired_claim_is_stalled(self):
+        now = datetime.now()
+        for status, lease, stalled in [
+            ("running", now - timedelta(minutes=1), True),
+            ("running", now + timedelta(minutes=1), False),
+            ("queued", None, False),
+        ]:
+            row = Job(
+                name="x",
+                payload={},
+                status=status,
+                locked_until=lease,
+                run_after=now,
+                created_at=now,
+                updated_at=now,
+            ).to_dict()
+            self.assertEqual(row["stalled"], stalled)
+            self.assertEqual(
+                row["locked_until"], lease and lease.strftime("%Y-%m-%d %H:%M:%S")
+            )
 
     async def test_stopping_the_worker_hands_the_job_back(self):
         job_id = await enqueue("jobs_test_slow")

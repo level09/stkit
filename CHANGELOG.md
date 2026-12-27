@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+No migration required. A job row whose `max_attempts` you set to 1 now fails when its worker is stopped mid-run; it was queued again.
+
+- `@job(timeout=60)` gives a job its own time limit in place of the worker's `--timeout`. When a worker is killed, that job is picked up after about its own timeout plus a minute or two, not an hour.
+- `@job(max_attempts=1)` sets how often a job may start. With 1 it never repeats by itself, also when its worker is stopped or dies. Raise `stk.tasks.JobFailed` to fail a job at once without a retry.
+- Admins can retry a failed job and cancel a queued one at `/jobs`. A cancelled job has the new status `cancelled` and can be retried. Both are in the activity log.
+- A job whose worker died shows as `stalled` at `/jobs`. `GET /api/jobs` items have `locked_until` and `stalled`.
+
 ## v17.31.0 (2026-12-25)
 
 No migration required. Apps with their own `static/css/app.css` keep their look, but get the new sidebar entries, a more compact sidebar and app bar, page layouts and default colours: a dark theme without its own `primary` now has green buttons. An app that overrides `dashboard.html` and reads `stats` must count for itself: the page now gets `attention`, `activity` and `is_admin`.
