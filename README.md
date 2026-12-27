@@ -57,7 +57,7 @@ stkit ships what actually matters:
 
 ## What's included
 
-- **Auth and security:** Argon2id passwords (12 char minimum), TOTP 2FA, passkeys as first or second factor, recovery codes, Google and GitHub OAuth with PKCE and verified emails, session tracking by IP and device, account lockout, per-IP rate limits shared across workers, CSRF on every mutation. Public sign-up is off by default.
+- **Auth and security:** Argon2id passwords (15 char minimum), TOTP 2FA, passkeys as first or second factor, recovery codes, Google and GitHub OAuth with PKCE and verified emails, session tracking by IP and device, account lockout, per-IP rate limits shared across workers, CSRF on every mutation. Public sign-up is off by default.
 - **Post-quantum passkeys:** set `SECURITY_WAN_PREFER_ML_DSA=True` (new in 17.28) to offer ML-DSA passkeys, with classical algorithms as fallback. See [authentication](https://docs.stkit.dev/authentication/).
 - **Admin dashboard:** users, roles, and an activity audit log, with server-paginated tables and JSON APIs.
 - **Real-time:** authenticated, origin-checked WebSockets that push to a named user and close when the session ends.
