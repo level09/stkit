@@ -26,6 +26,9 @@ from stk.tasks.models import Job
 logger = logging.getLogger(__name__)
 
 JOBS = {}
+# The event loop keeps only weak references to tasks, so one that nobody else
+# holds can be garbage collected before it finishes.
+_background = set()
 _running = None  # the job task `stk worker` is awaiting, for a clean shutdown
 TIMEOUT = 3600
 POLL_SECONDS = 2
@@ -41,6 +44,8 @@ async def run_in_background(coro):
     The task runs in the current event loop, no extra processes, no Redis.
     """
     task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
     task.add_done_callback(_log_task_exception)
     return task
 
