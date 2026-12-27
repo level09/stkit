@@ -336,20 +336,29 @@ async def api_jobs():
 
 
 async def _move_job(id, action, statuses, **values):
-    """Change a job only from one of `statuses`: a worker may claim it meanwhile."""
-    name = await g.db_session.scalar(
+    """Change the job the admin saw: a worker or another admin may have moved it."""
+    data = await request.get_json(silent=True)
+    item = data.get("item") if isinstance(data, dict) else None
+    seen = item.get("version") if isinstance(item, dict) else None
+    if not seen:
+        return {"message": "Send the job's version as you last read it"}, 400
+    job = await g.db_session.get(Job, id)
+    if job is None:
+        return {"message": "Job not found"}, 404
+    if job.status not in statuses:
+        return {"message": f"This job is {job.status} now"}, 409
+    changed = {"message": "This job changed meanwhile. Check it and try again."}, 409
+    if job.to_dict()["version"] != seen:
+        return changed
+    moved = await g.db_session.execute(
         update(Job)
-        .where(Job.id == id, Job.status.in_(statuses))
+        .where(Job.id == id, Job.status == job.status, Job.updated_at == job.updated_at)
         .values(**values)
-        .returning(Job.name)
         .execution_options(synchronize_session=False)
     )
-    if name is None:
-        job = await g.db_session.get(Job, id)
-        if job is None:
-            return {"message": "Job not found"}, 404
-        return {"message": f"This job is {job.status} now"}, 409
-    await Activity.register(current_user.id, action, {"id": id, "name": name})
+    if moved.rowcount != 1:
+        return changed
+    await Activity.register(current_user.id, action, {"id": id, "name": job.name})
     await g.db_session.commit()
     return {"message": f"Job {values['status']}"}
 

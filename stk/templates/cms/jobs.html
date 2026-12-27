@@ -28,7 +28,7 @@
     </stk-page>
 
     <stk-dialog v-model="detailsDialog" :title="`Job ${current?.id}: ${current?.name}`" width="800">
-        <p v-if="current.stalled" class="mb-4">Its worker stopped responding: the claim ran out at ${current.locked_until}. A worker queues it again, or fails it if no attempts are left, within a minute or when its current job ends.</p>
+        <p v-if="current.stalled" class="mb-4">Its claim ran out at ${current.locked_until}, so its worker died or hangs. The next free worker queues it again, or fails it if no attempts are left.</p>
         <div class="text-title-small mb-2">Payload</div>
         <pre class="stk-code mb-4"><code>${JSON.stringify(current.payload, null, 2)}</code></pre>
         <template v-if="current.last_error">
@@ -78,7 +78,7 @@
 
                 async move(item, action) {
                     try {
-                        const {data} = await axios.post(`/api/job/${item.id}/${action}`);
+                        const {data} = await axios.post(`/api/job/${item.id}/${action}`, {item: {version: item.version}});
                         this.snackMessage = data.message;
                     } catch (error) {
                         this.snackMessage = error.response?.data?.message || 'That did not work. Try again.';

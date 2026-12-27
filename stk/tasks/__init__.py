@@ -31,6 +31,7 @@ TIMEOUTS = {}  # job name -> seconds, for jobs that set their own
 MAX_ATTEMPTS = {}  # likewise
 _running = None  # the job task `stk worker` is awaiting, for a clean shutdown
 TIMEOUT = 3600
+YEAR = 365 * 24 * 3600  # no job needs longer, and a huge one overflows the claim
 POLL_SECONDS = 2
 RECOVER_SECONDS = 60
 # A live worker cancels its job at its timeout; the grace covers recording that.
@@ -116,6 +117,11 @@ def job(fn=None, *, timeout=None, max_attempts=None):
         return partial(job, timeout=timeout, max_attempts=max_attempts)
     if fn.__name__ in JOBS:
         raise ValueError(f"job {fn.__name__!r} is already registered")
+    # Here, because a bad timeout would otherwise break every claim in the queue.
+    if timeout is not None and not 0 < timeout <= YEAR:
+        raise ValueError(f"job {fn.__name__!r}: timeout is over 0, up to {YEAR} seconds")
+    if max_attempts is not None and (type(max_attempts) is not int or max_attempts < 1):
+        raise ValueError(f"job {fn.__name__!r}: max_attempts must be 1 or more")
     JOBS[fn.__name__] = fn
     if timeout is not None:
         TIMEOUTS[fn.__name__] = timeout
@@ -276,7 +282,8 @@ async def recover():
         )
         await session.execute(
             update(Job)
-            .where(*stale)
+            # A claim may commit between these two updates: keep the cap here too.
+            .where(*stale, Job.attempts < Job.max_attempts)
             .values(status="queued", locked_until=None, last_error=lost)
         )
         await session.commit()

@@ -9,12 +9,14 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from quart import g
-from sqlalchemy import select, update
+from quart_security import hash_password
+from sqlalchemy import event, select, update
 
 import stk.extensions as ext
 from stk.app import Stk
 from stk.settings import TestingConfig
 from stk.tasks import (
+    JOBS,
     LEASE_GRACE,
     TIMEOUTS,
     JobFailed,
@@ -27,7 +29,8 @@ from stk.tasks import (
     work,
 )
 from stk.tasks.models import Job
-from stk.user.models import Activity, Base, User
+from stk.testing import signed_in_client
+from stk.user.models import Activity, Base, Role, User
 from stk.user.views import api_jobs
 
 calls = []
@@ -91,10 +94,14 @@ async def jobs_test_hopeless(session, user_id):
     raise JobFailed("bad input")
 
 
+class JobsConfig(TestingConfig):
+    STK_ENABLE_AGENT_LOGIN = True
+
+
 class JobTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         calls.clear()
-        self.app = Stk(__name__, config=TestingConfig)
+        self.app = Stk(__name__, config=JobsConfig)
         async with ext.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with ext.async_session_factory() as db:
@@ -382,6 +389,83 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get(alive)).status, "running")
         self.assertTrue(await run_next())
         self.assertEqual(calls, ["lost"])
+
+    async def test_recovery_never_requeues_a_spent_job_claimed_between_its_updates(
+        self,
+    ):
+        job_id = await enqueue("jobs_test_once")
+        fired = []
+
+        # A claim whose lease is already over commits right after the first update.
+        def claim(conn, cursor, statement, *_):
+            if statement.startswith("UPDATE stk_job") and not fired:
+                fired.append(1)
+                conn.execute(
+                    update(Job)
+                    .where(Job.id == job_id)
+                    .values(
+                        status="running",
+                        attempts=1,
+                        locked_until=datetime.now() - timedelta(seconds=1),
+                    )
+                )
+
+        engine = ext.engine.sync_engine
+        event.listen(engine, "after_cursor_execute", claim)
+        await recover()
+        event.remove(engine, "after_cursor_execute", claim)
+        self.assertEqual((await self.get(job_id)).status, "running")
+        await recover()
+        self.assertEqual((await self.get(job_id)).status, "failed")
+
+    async def test_bad_limits_fail_at_registration(self):
+        async def jobs_test_bad(session):
+            pass
+
+        for limits, error in [
+            ({"timeout": 0}, ValueError),
+            ({"timeout": float("inf")}, ValueError),
+            ({"timeout": 1e12}, ValueError),
+            ({"timeout": "60"}, TypeError),
+            ({"max_attempts": 0}, ValueError),
+            ({"max_attempts": "1"}, ValueError),
+        ]:
+            with self.subTest(limits), self.assertRaises(error):
+                job(**limits)(jobs_test_bad)
+        self.assertNotIn("jobs_test_bad", JOBS)
+
+    async def test_a_stale_page_cannot_retry_a_job_someone_else_handled(self):
+        job_id = await enqueue("jobs_test_once")
+        await self.set(job_id, status="failed", attempts=1)
+        async with ext.async_session_factory() as db:
+            admin = User(
+                email="boss@example.com",
+                password=hash_password("x" * 12, app=self.app),
+                active=True,
+                roles=[Role(name="admin")],
+            )
+            db.add(admin)
+            await db.commit()
+        client = await signed_in_client(self.app, "boss@example.com")
+
+        async def post(action, item, id=job_id):
+            response = await client.post(f"/api/job/{id}/{action}", json={"item": item})
+            return response.status_code
+
+        page = (await self.get(job_id)).to_dict()
+        self.assertEqual(await post("retry", {}), 400)
+        self.assertEqual(await post("retry", page, id=999), 404)
+        self.assertEqual(await post("cancel", page), 409)
+        self.assertEqual(await post("retry", page), 200)
+        row = await self.get(job_id)
+        self.assertEqual((row.status, row.attempts), ("queued", 0))
+        self.assertEqual(await post("cancel", row.to_dict()), 200)
+        # Even when all of it happened within the second the page shows.
+        read = datetime.fromisoformat(page["version"])
+        moved = read.replace(microsecond=(read.microsecond + 1) % 1_000_000)
+        await self.set(job_id, updated_at=moved)
+        self.assertEqual(await post("retry", page), 409, "it was cancelled since")
+        self.assertEqual((await self.get(job_id)).status, "cancelled")
 
     async def test_admin_lists_failed_jobs(self):
         failed = await enqueue("jobs_test_record", user_id=self.user_id, action="x")

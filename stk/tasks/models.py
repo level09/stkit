@@ -32,7 +32,7 @@ class Job(Base):
 
     @property
     def stalled(self):
-        """Its worker died: the claim ran out and no other worker has recovered it."""
+        """The claim ran out: its worker died or hangs, and none has recovered it yet."""
         lease = self.locked_until
         return self.status == "running" and bool(lease) and lease < datetime.now()
 
@@ -51,4 +51,6 @@ class Job(Base):
             "last_error": self.last_error,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S"),
             "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
+            # Exact, so an action on a list read earlier can tell the job has changed.
+            "version": self.updated_at.isoformat(),
         }
