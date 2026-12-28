@@ -153,6 +153,21 @@ async def before_request():
 
 It also holds the models (`stk/user/models.py`) and the auth signal handlers that track sessions and log password and 2FA changes.
 
+An app that manages accounts under its own rules turns the admin pages off, on its `Config`:
+
+```python
+class Config(stk.Config):
+    STK_ADMIN_PAGES = False
+```
+
+The pages, their `/api/` routes, their sidebar entries and the dashboard's links to them are gone, so a route you write yourself can use `/users/` (`stk new` still reserves the name). `stk verify` and `stk smoke` check what is left. Do not block the routes with a `before_request` hook: they stay registered, and both commands fail on them.
+
+Sign-in, the activity log and background jobs keep working. `uv run stk --help` lists the commands that create users and grant roles. The dashboard still tells an admin that jobs failed; read the errors with:
+
+```bash
+uv run stk shell -c "[(j.id, j.name, j.last_error) for j in await find(Job, status='failed')]"
+```
+
 ### Public (`public/`)
 
 Unauthenticated routes: the landing page, `/health`, `robots.txt`, and the Google and GitHub OAuth callbacks.

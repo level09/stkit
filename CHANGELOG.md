@@ -1,5 +1,12 @@
 # Changelog
 
+## v17.33.0 (2026-12-28)
+
+No migration required, and nothing changes in an app that keeps the default. `stk smoke` now finds `/users/` like any other page: its name in the report is `/users/` instead of `admin-users`, its screenshot is `users.png`, and `discover_smoke_paths` returns it. A test that expects that path to be left out needs the line removed.
+
+- `STK_ADMIN_PAGES = False` on your `Config` removes stk's Users, Roles, Activity and Jobs pages, their APIs and their links, for an app that manages accounts under its own rules. `/users/` is then free for a route of your own, and `stk verify` and `stk smoke` pass. Blocking those pages by hand made both fail.
+- With the pages off, the dashboard still tells an admin that jobs failed. The architecture docs have the command that reads the errors.
+
 ## v17.32.0 (2026-12-27)
 
 No migration required. Before your app uses `max_attempts=1`, restart every worker on this version: an older worker queues such a job again when it is stopped. Jobs already queued keep the limit they were stored with. A job row whose `max_attempts` you set to 1 now fails when its worker is stopped mid-run; it was queued again.

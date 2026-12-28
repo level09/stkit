@@ -104,6 +104,7 @@ Some limits are app config only, with no environment variable. Set them on your 
 | `STK_AUTH_ATTEMPT_LIMIT` | `10` | Login attempts per IP per minute. |
 | `STK_AUTH_REQUEST_LIMIT` | `120` | Auth requests per IP per minute. |
 | `STK_MCP_REQUEST_LIMIT` | `120` | MCP requests per agent token per minute. |
+| `STK_ADMIN_PAGES` | `True` | `False` removes stk's Users, Roles, Activity and Jobs pages, their APIs and their links. See [Architecture](/architecture#user-user). |
 | `STK_REQUIRED_IN_PRODUCTION` | `()` | The app's own config keys that must be set when `STK_ENV=production`; startup fails while one is unset, and `stk verify` checks that `.env-sample` lists each. See [Deployment](/deployment#production-requirements). |
 | `STK_SMOKE_SKIP` | `()` | Parameterless GET paths `stk smoke` must not visit, such as a link that needs a secret key. WebSockets and `@csrf_exempt` webhooks are skipped already, and a page answering 401 with a `WWW-Authenticate: Bearer` challenge passes as a token API. |
 | `STK_SMOKE_COPY_ALLOW` | `()` | Regexes for deliberate text `stk smoke` would flag as reading badly. A finding whose text matches one passes. See [Build Loop](/build-loop#4-prove-it-in-a-real-browser). |

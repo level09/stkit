@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from quart import Blueprint, g, render_template
+from quart import Blueprint, current_app, g, render_template
 from quart_security import auth_required, current_user
 from sqlalchemy import func, select
 
@@ -33,6 +33,7 @@ async def dashboard():
         attention=await _attention(is_admin),
         activity=activity,
         is_admin=is_admin,
+        admin_pages=current_app.admin_pages,
     )
 
 
@@ -47,14 +48,17 @@ async def _attention(is_admin):
             )
         )
         if failed:
-            rows.append(
-                {
-                    "title": f"{failed} {'job' if failed == 1 else 'jobs'} failed this week",
+            row = {
+                "title": f"{failed} {'job' if failed == 1 else 'jobs'} failed this week",
+                "text": "The errors are stored with the jobs.",
+            }
+            if current_app.admin_pages:
+                row |= {
                     "text": "Open the list to read each error.",
                     "action": "View jobs",
                     "href": "/jobs",
                 }
-            )
+            rows.append(row)
     if not current_user.tf_primary_method and not current_user.webauthn:
         rows.append(
             {

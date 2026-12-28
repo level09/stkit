@@ -235,6 +235,80 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AdminPagesTest(unittest.IsolatedAsyncioTestCase):
+    """STK_ADMIN_PAGES = False leaves no route, link or failing check behind."""
+
+    PATHS = ("/users/", "/roles/", "/activities/", "/jobs/", "/api/users")
+
+    def app(self, **settings):
+        return Stk("stk", config=type("C", (TestingConfig,), settings))
+
+    def links(self, app):
+        return {entry.get("to") for entry in app.jinja_env.globals["stk_navigation"]()}
+
+    async def test_on_by_default(self):
+        app = self.app()
+        rules = {rule.rule for rule in app.url_map.iter_rules()}
+        self.assertLessEqual(set(self.PATHS), rules)
+        self.assertLessEqual(
+            {"/users", "/roles", "/activities", "/jobs"}, self.links(app)
+        )
+
+    async def test_off_removes_routes_and_links(self):
+        app = self.app(STK_ADMIN_PAGES=False)
+        client = app.test_client()
+        for path in self.PATHS:
+            self.assertEqual((await client.get(path)).status_code, 404, path)
+        self.assertFalse({"/users", "/roles", "/activities", "/jobs"} & self.links(app))
+
+    async def test_off_passes_the_route_checks(self):
+        from stk import checks
+
+        app = self.app(STK_ADMIN_PAGES=False)
+        for check in (
+            checks.check_blueprints,
+            checks.check_admin_routes,
+            checks.check_admin_reset_route,
+            checks.check_api_requires_auth,
+            checks.check_route_auth_is_honest,
+        ):
+            self.assertTrue(await check(app), check._check_name)
+
+    async def test_the_key_set_after_startup_changes_nothing(self):
+        app = self.app()
+        app.config["STK_ADMIN_PAGES"] = False
+        self.assertIn("/users", self.links(app))
+        self.assertEqual((await app.test_client().get("/api/users")).status_code, 401)
+
+    async def test_failed_jobs_link_to_the_jobs_page_only_when_it_exists(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from quart import g
+
+        from stk.portal import views
+
+        user = SimpleNamespace(tf_primary_method="totp", mf_recovery_codes=["x"])
+        for on in (True, False):
+            app = self.app(STK_ADMIN_PAGES=on)
+            async with app.test_request_context("/dashboard/"):
+                g.db_session = SimpleNamespace(scalar=AsyncMock(return_value=2))
+                with patch.object(views, "current_user", user):
+                    (row,) = await views._attention(True)
+            self.assertEqual(row["title"], "2 jobs failed this week")
+            self.assertEqual("href" in row, on)
+
+    async def test_off_leaves_the_path_to_the_app(self):
+        app = self.app(STK_ADMIN_PAGES=False)
+
+        @app.get("/users/")
+        async def own_users():
+            return "own"
+
+        response = await app.test_client().get("/users/")
+        self.assertEqual(await response.get_data(as_text=True), "own")
+
+
 class EngineOptionsTest(unittest.TestCase):
     def test_app_config_reaches_the_engine(self):
         import stk.extensions as ext

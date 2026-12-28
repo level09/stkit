@@ -212,7 +212,7 @@ Read a multipart file with `(await request.files).get("file")`, a file object wi
 
 Register public routes on a second blueprint without the check. When the URL itself is the secret, make it with `secrets.token_urlsafe(32)`, store only its SHA-256, and give an unknown, expired and revoked one the same 404. Jinja escapes what you pass to `render_template`; a public page that does not extend stk's layout needs no Vue.
 
-stk's own pages (`/login`, `/dashboard/`, `/users`, `/tf-setup`) stay on beside your API. Users enroll in 2FA there and admins manage accounts there. `stk verify` checks that they exist and require sign-in, so an app that closes them fails it.
+stk's own pages (`/login`, `/dashboard/`, `/users`, `/tf-setup`) stay on beside your API. Users enroll in 2FA there and admins manage accounts there. `STK_ADMIN_PAGES = False` on `Config` removes the admin ones. `stk verify` checks that they exist and require sign-in, so an app that closes them fails it.
 
 ## Settings that surprise
 

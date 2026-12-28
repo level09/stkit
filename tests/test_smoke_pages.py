@@ -54,6 +54,7 @@ class SmokePageDiscoveryTests(unittest.TestCase):
 
         self.assertIn("/smoke-demo/staff", paths)
         self.assertIn("/roles/", paths)
+        self.assertIn("/users/", paths)
         self.assertEqual(paths, sorted(paths))
         for skipped in (
             "/smoke-demo/staff/<int:id>",
@@ -67,7 +68,6 @@ class SmokePageDiscoveryTests(unittest.TestCase):
             "/wan-signin",
             "/mf-recovery",
             "/ws",
-            "/users/",
             "/",
         ):
             self.assertNotIn(skipped, paths)

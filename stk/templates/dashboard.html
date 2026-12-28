@@ -11,7 +11,7 @@
                         <div class="font-weight-medium">{{ row.title }}</div>
                         <div class="stk-muted">{{ row.text }}</div>
                     </div>
-                    <v-btn href="{{ row.href }}" variant="outlined">{{ row.action }}</v-btn>
+                    {% if row.href %}<v-btn href="{{ row.href }}" variant="outlined">{{ row.action }}</v-btn>{% endif %}
                 </li>
                 {% endfor %}
             </ul>
@@ -22,7 +22,7 @@
             <h2>{{ 'Recent activity' if is_admin else 'Your recent activity' }}</h2>
             <activity-feed v-if="activity.length" :items="activity"></activity-feed>
             <p v-else class="stk-panel stk-empty">Changes people make in the app show up here</p>
-            {% if is_admin %}
+            {% if is_admin and admin_pages %}
             <v-btn v-if="activity.length" href="/activities" variant="outlined" class="mt-4">All activity</v-btn>
             {% endif %}
         </section>

@@ -240,7 +240,10 @@ def register_extensions(app):
 
 
 def register_blueprints(app):
-    app.register_blueprint(bp_user)
+    # Kept once: a config key changed later must not hide links to live routes.
+    app.admin_pages = app.config.get("STK_ADMIN_PAGES", True)
+    if app.admin_pages:
+        app.register_blueprint(bp_user)
     app.register_blueprint(public)
     app.register_blueprint(portal)
     app.register_blueprint(ws_bp)
@@ -350,6 +353,8 @@ CORE_NAVIGATION_END = [
         "match": ["/change", "/mf-recovery-codes", "/wan-register"],
     },
     {"title": "Agent tokens", "icon": "ti ti-robot", "to": "/tokens/"},
+]
+CORE_NAVIGATION_ADMIN = [
     {"heading": "Administration", "role": "admin"},
     {"title": "Users", "icon": "ti ti-users", "to": "/users", "role": "admin"},
     {"title": "Roles", "icon": "ti ti-shield", "to": "/roles", "role": "admin"},
@@ -373,6 +378,7 @@ def register_navigation(app):
             # Agent Tokens only for apps that opted in with `stk.mcp`.
             if entry.get("to") != "/tokens/" or "stk.mcp" in app.extensions
         ),
+        *(CORE_NAVIGATION_ADMIN if app.admin_pages else ()),
     ]
     # The app's entries alone, for a layout that draws its own sidebar.
     app.jinja_env.globals["app_navigation"] = lambda: app.navigation

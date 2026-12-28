@@ -104,7 +104,7 @@ Name pages for a quick look, or to reach one with an argument in its path. Run i
 paths before you finish: a change can break a page you did not name.
 
 Smoke boots a throwaway app on a free port against a temporary database. Without paths, it
-drives Chromium through the home page, login, dashboard, and admin users page, then visits every other
+drives Chromium through the home page, login, and dashboard, then visits every other
 GET page that takes no URL arguments. It fails on any of: an HTTP status of 400 or
 above, a page that never rendered (Vue did not mount, so `v-cloak` still hides it, or
 nothing visible was drawn), a console or uncaught error, a failed request, or button,

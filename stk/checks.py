@@ -28,12 +28,14 @@ IN_STK_REPO = (ROOT / "stk" / "__init__.py").is_file() and (
 ).is_dir()
 
 
-def check(name, repo_only=False):
-    """Decorator to register a check"""
+def check(name, repo_only=False, admin_pages=False):
+    """Register a check. `admin_pages` ones apply only while STK_ADMIN_PAGES is on."""
 
     def decorator(f):
         async def wrapper(app):
             if repo_only and not IN_STK_REPO:
+                return True
+            if admin_pages and not app.admin_pages:
                 return True
             global PASSED, FAILED
             try:
@@ -104,7 +106,7 @@ async def check_role_model(app):
 @check("All blueprints register")
 def check_blueprints(app):
     blueprints = list(app.blueprints.keys())
-    required = ["users", "public", "portal", "security", "ws"]
+    required = ["public", "portal", "security", "ws"]
     for bp in required:
         assert bp in blueprints, f"Missing blueprint: {bp}"
 
@@ -165,7 +167,7 @@ async def check_all_models(app):
             await session.execute(select(model).limit(1))
 
 
-@check("Admin routes exist")
+@check("Admin routes exist", admin_pages=True)
 def check_admin_routes(app):
     rules = [r.rule for r in app.url_map.iter_rules()]
     admin_routes = [
@@ -368,7 +370,7 @@ def check_lockout_fields(app):
     assert hasattr(User, "locked_until"), "Missing locked_until"
 
 
-@check("Admin password reset route exists")
+@check("Admin password reset route exists", admin_pages=True)
 def check_admin_reset_route(app):
     rules = [r.rule for r in app.url_map.iter_rules()]
     assert "/api/user/<int:id>/reset-password" in rules, (
@@ -413,7 +415,7 @@ async def check_auth_redirect(app):
     )
 
 
-@check("GET /api/users requires auth")
+@check("GET /api/users requires auth", admin_pages=True)
 async def check_api_requires_auth(app):
     response = await _get(app, "/api/users")
     assert response.status_code == 401, f"Expected 401, got {response.status_code}"

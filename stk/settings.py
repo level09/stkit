@@ -101,6 +101,9 @@ class Config:
     STK_ENV = os.environ.get("STK_ENV", "production")
     # App config keys that must be set when STK_ENV is production, checked at startup.
     STK_REQUIRED_IN_PRODUCTION = ()
+    # stk's Users, Roles, Activity and Jobs pages with their APIs. An app that
+    # manages accounts under its own rules sets False, and none of them exist.
+    STK_ADMIN_PAGES = True
     STK_ENABLE_AGENT_LOGIN = (
         os.environ.get("STK_ENABLE_AGENT_LOGIN", "False").lower() == "true"
         or os.environ.get("STK_ENABLE_AGENT_LOGIN") == "1"

@@ -104,7 +104,7 @@ def _render_problems(render):
     return []
 
 
-FIXED_SMOKE_PATHS = ("/", "/login", "/dashboard/", "/users/")
+FIXED_SMOKE_PATHS = ("/", "/login", "/dashboard/")
 # Prefixes that are not pages, or whose GET starts an auth flow or redirect
 # (OAuth logins, agent login).
 _SKIP_PREFIXES = ("/api/", "/static", "/_test", "/login", "/logout")
@@ -430,7 +430,6 @@ async def _run_playwright_smoke(base_url, token, extra_paths, copy_allow, only=(
             else:
                 signed_in = [
                     ("dashboard", "/dashboard/"),
-                    ("admin-users", "/users/"),
                     *((path, path) for path in extra_paths),
                 ]
                 visits = [("home", "/"), ("login", "/login"), sign_in, *signed_in]
