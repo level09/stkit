@@ -25,11 +25,14 @@ The command generates, inside the app package (`myapp/`):
 - Adds `<name>` to `extensions` in the app module (import + list entry)
 - Generates AND applies the migration in the app's lineage, then prints the page URL
 
+Beside the package it writes `tests/test_<name>.py`: who may reach the routes, create, edit, delete, and a refused row. After `--no-migrate` those tests fail until the revision exists.
+
 It never edits a stk file. Then:
 1. Customize `<name>/models.py` -- add/rename fields to fit your domain; point at core tables by foreign key (`ForeignKey("user.id")`)
 2. If you changed the model after scaffolding: `uv run stk db revision -m "update <name>"` and review, then `uv run stk db upgrade`
    (only needed for post-scaffold model edits; the initial migration is already applied. With `--no-migrate`, the first revision is manual)
-3. Verify: `uv run stk verify && uv run stk smoke`
+3. Change `tests/test_<name>.py` with the feature: a new required field goes in `ITEM`, and each new rule about who may do what gets a test
+4. Verify: `uv run stk verify && uv run stk test && uv run stk smoke`
 
 ## Conventions
 

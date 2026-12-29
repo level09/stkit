@@ -19,6 +19,7 @@ from stk.scaffold.templates import (
     render_page_js,
     render_seed,
     render_template_html,
+    render_tests,
     render_views,
 )
 
@@ -198,6 +199,8 @@ def generate_module(name: str, app) -> list[str]:
     if module.exists():
         raise FileExistsError(f"{module} already exists. Remove it first.")
 
+    # First, so an app module it cannot edit leaves nothing half written.
+    app_source = _add_extension(app_module.read_text(), package, name)
     files = {
         module / "__init__.py": render_init(name, package),
         module / "models.py": render_models(name),
@@ -221,7 +224,15 @@ def generate_module(name: str, app) -> list[str]:
         seed.write_text(render_seed(name, package))
         actions.append(f"created {seed.relative_to(project)} with sample {name} rows")
 
-    app_module.write_text(_add_extension(app_module.read_text(), package, name))
+    tests = project / "tests" / f"test_{name}.py"
+    if tests.exists():
+        actions.append(f"kept {tests.relative_to(project)}")
+    else:
+        tests.parent.mkdir(exist_ok=True)
+        tests.write_text(render_tests(name, package, app.import_name))
+        actions.append(f"created {tests.relative_to(project)}")
+
+    app_module.write_text(app_source)
     actions.append(
         f"added {name} to the extensions in {app_module.relative_to(project)}"
     )

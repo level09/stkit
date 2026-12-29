@@ -398,6 +398,38 @@ class InitAndNewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip().splitlines()[-1], "3")
 
+    def test_new_writes_tests_that_notice_a_lost_role_check(self):
+        views = self.app / "acme" / "widget" / "views.py"
+        source = views.read_text()
+        result = _stk("test", "tests.test_widget", cwd=self.app)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("passed: 4 tests", result.stdout)
+        self.addCleanup(views.write_text, source)
+        # Under another blueprint name too: the test must still find the routes.
+        views.write_text(
+            source.replace('@roles_required("admin")\n', "").replace(
+                'Blueprint("widget"', 'Blueprint("widgets"'
+            )
+        )
+        result = _stk("test", "tests.test_widget", cwd=self.app)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test_every_route_refuses_a_user", result.stdout)
+
+    def test_new_writes_nothing_when_it_cannot_edit_the_app_module(self):
+        module = self.app / "acme" / "app.py"
+        source = module.read_text()
+        self.addCleanup(module.write_text, source)
+        module.write_text(
+            source.replace("extensions = [", "EXTENSIONS = [").replace(
+                "extensions=extensions", "extensions=EXTENSIONS"
+            )
+        )
+        result = _stk("new", "gizmo", "--no-migrate", cwd=self.app)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("extensions = [...]", result.stderr)
+        self.assertFalse((self.app / "acme" / "gizmo").exists())
+        self.assertFalse((self.app / "tests" / "test_gizmo.py").exists())
+
     def test_new_never_touches_stk(self):
         self.assertEqual(_package_digest(), self.before)
 

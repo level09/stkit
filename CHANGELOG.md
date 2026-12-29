@@ -1,5 +1,12 @@
 # Changelog
 
+## v17.34.0 (2026-12-29)
+
+No migration required, and existing modules do not change.
+
+- `stk new <name>` also writes `tests/test_<name>.py`: a visitor has to sign in, every route of the module refuses a user who is not an admin (routes you add later included), an admin creates, edits and deletes a row, and a row without a name is refused. An existing file of that name is kept. After `--no-migrate` the tests fail until the revision exists.
+- When `stk new` cannot add the module to the app's `extensions` list, it now writes nothing. It left a half-written module that blocked the next try.
+
 ## v17.33.0 (2026-12-28)
 
 No migration required, and nothing changes in an app that keeps the default. `stk smoke` now finds `/users/` like any other page: its name in the report is `/users/` instead of `admin-users`, its screenshot is `users.png`, and `discover_smoke_paths` returns it. A test that expects that path to be left out needs the line removed.

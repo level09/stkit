@@ -257,6 +257,112 @@ async def $fn_delete(id):
     )
 
 
+def render_tests(name: str, package: str, app_module: str) -> str:
+    return _t(
+        '''\
+"""Who can reach $words, and what is stored. Change these with the feature.
+
+When a row gets an owner, also test that another user gets a 404 for it:
+https://docs.stkit.dev/json-api/#tests
+"""
+
+import re
+import unittest
+
+import stk.extensions as ext
+from sqlalchemy import select
+from stk.testing import migrated_app, signed_in_client
+from stk.user.models import Role, User
+
+from $app_module import Config, extensions
+from $package.$name.views import bp_$name
+
+ITEM = {"name": "First"}  # the least a valid row needs
+
+
+class $test_class(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # The test client calls localhost, which a public URL would refuse.
+        self.app = self.enterContext(
+            migrated_app("$app_module", Config, extensions, STK_PUBLIC_URL=None)
+        )
+
+    async def asyncSetUp(self):
+        async with ext.async_session_factory() as db:
+            role = await db.scalar(select(Role).where(Role.name == "admin"))
+            db.add_all(
+                [
+                    User(email="staff@example.com", password="unused", active=True),
+                    User(
+                        email="admin@example.com",
+                        password="unused",
+                        active=True,
+                        roles=[role or Role(name="admin")],
+                    ),
+                ]
+            )
+            await db.commit()
+        self.admin = await signed_in_client(self.app, "admin@example.com")
+
+    async def rows(self):
+        response = await self.admin.get("/api/$plural")
+        self.assertEqual(response.status_code, 200)
+        return (await response.get_json())["items"]
+
+    async def test_a_visitor_has_to_sign_in(self):
+        visitor = self.app.test_client()
+        page = await visitor.get("/$plural/")
+        self.assertEqual(page.status_code, 302)
+        self.assertRegex(page.location, r"/login(\\?|$$)")
+        self.assertEqual((await visitor.get("/api/$plural")).status_code, 401)
+
+    async def test_every_route_refuses_a_user_who_is_not_an_admin(self):
+        # Reads the routes from the app, so one you add is tested too.
+        staff = await signed_in_client(self.app, "staff@example.com")
+        rules = [
+            rule
+            for rule in self.app.url_map.iter_rules()
+            if rule.endpoint.startswith(f"{bp_$name.name}.")
+        ]
+        self.assertTrue(rules)
+        for rule in rules:
+            url = re.sub("<[^>]+>", "1", rule.rule)
+            for method in rule.methods - {"HEAD", "OPTIONS"}:
+                with self.subTest(method=method, url=url):
+                    response = await staff.open(url, method=method, json={"item": ITEM})
+                    self.assertEqual(response.status_code, 403)
+
+    async def test_an_admin_creates_edits_and_deletes(self):
+        self.assertEqual((await self.admin.get("/$plural/")).status_code, 200)
+
+        created = await self.admin.post("/api/$name/", json={"item": ITEM})
+        self.assertEqual(created.status_code, 200)
+        [row] = await self.rows()
+        self.assertEqual(row["name"], "First")
+
+        url = f"/api/$name/{row['id']}"
+        edited = await self.admin.post(url, json={"item": ITEM | {"name": "Second"}})
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual([row["name"] for row in await self.rows()], ["Second"])
+
+        self.assertEqual((await self.admin.delete(url)).status_code, 200)
+        self.assertEqual(await self.rows(), [])
+
+    async def test_a_row_without_a_name_is_refused(self):
+        nameless = ITEM | {"name": None}
+        response = await self.admin.post("/api/$name/", json={"item": nameless})
+        self.assertIn(response.status_code, (400, 412))
+        self.assertEqual(await self.rows(), [])
+''',
+        name=name,
+        package=package,
+        app_module=app_module,
+        plural=plural(name),
+        words=plural(name).replace("_", " "),
+        test_class=f"{_cls(name)}Tests",
+    )
+
+
 def render_template_html(name: str) -> str:
     return _t(
         """\

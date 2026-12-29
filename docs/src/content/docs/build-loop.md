@@ -55,7 +55,7 @@ uv run stk new invoice
 
 `NAME` is a lowercase snake_case identifier. This writes an extension package into your
 app (`myapp/invoice/`: model, views, template, and an `init_app` that registers the
-blueprint and its sidebar entry), adds it to `extensions` in `myapp/app.py`, generates
+blueprint and its sidebar entry) and a test module for it in the app's `tests/`, adds it to `extensions` in `myapp/app.py`, generates
 the migration for the new model in the app's lineage, applies it, and then tells you
 where to look. It never touches stk's files:
 

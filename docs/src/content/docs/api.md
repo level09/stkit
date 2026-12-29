@@ -91,7 +91,7 @@ async def before_request():
 
 ## Rows that belong to a user
 
-`stk new` writes admin-only pages over every row. When each row belongs to the signed-in user, give the model `user_id = Column(Integer, ForeignKey("user.id"), nullable=False, index=True)`, guard the blueprint with `@auth_required("session")` alone, and put the owner in every query:
+`stk new` writes admin-only pages over every row. When each row belongs to the signed-in user, give the model `user_id = Column(Integer, ForeignKey("user.id"), nullable=False, index=True)`, guard the blueprint with `@auth_required("session")` alone, and put the owner in every query. The generated test that every route refuses a user who is not an admin then fails: replace it with one where [another user gets a 404](/json-api#tests).
 
 ```python
 async def own_note(note_id):
