@@ -419,9 +419,10 @@ class InitAndNewTests(unittest.TestCase):
         module = self.app / "acme" / "app.py"
         source = module.read_text()
         self.addCleanup(module.write_text, source)
+        # Another length, or Python reuses this version's .pyc after the restore.
         module.write_text(
-            source.replace("extensions = [", "EXTENSIONS = [").replace(
-                "extensions=extensions", "extensions=EXTENSIONS"
+            source.replace("extensions = [", "listed = [").replace(
+                "extensions=extensions", "extensions=listed"
             )
         )
         result = _stk("new", "gizmo", "--no-migrate", cwd=self.app)
