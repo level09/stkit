@@ -1,5 +1,13 @@
 # Changelog
 
+## v17.34.1 (2026-12-31)
+
+No migration required.
+
+- A task started with `run_in_background()` or `run_with_session()` could disappear before it finished when the caller did not keep the returned task. stk now holds each one until it ends.
+- The README gave the password minimum as 12 characters; it is 15. `SECURITY.md` said socket messages stay inside one worker; they reach the user on any worker.
+- The architecture docs explain how a view changes stk's security headers, for a page in an iframe or a form that redirects to another origin.
+
 ## v17.34.0 (2026-12-29)
 
 No migration required, and existing modules do not change.
