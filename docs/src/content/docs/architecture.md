@@ -192,3 +192,12 @@ To add a module of your own, run `uv run stk new <module>`. It writes an extensi
 ## Request lifecycle
 
 Each request gets its own database session on `g.db_session`, opened in `before_request` and closed in `after_request` (`stk/app.py`). Extension blueprints share it. It takes a connection from the pool at its first query and gives it back at commit, rollback, or the end of the request. CLI code and background tasks have no request, so they open their own session from `stk.extensions.async_session_factory`. See [Models and Queries](/models).
+
+### Security headers
+
+stk sets `X-Frame-Options: DENY` and a `Content-Security-Policy` with `frame-ancestors 'none'` and `form-action 'self'` on every response that has none of its own. A view changes them by setting the header on its response:
+
+- **A page shown in an iframe of your own app** sets `X-Frame-Options: SAMEORIGIN` and a policy with `frame-ancestors 'self'`. When the iframe is written inside the Jinja template, use `:src`, not `src`: Vue replaces the element on mount, the first load is aborted, and `stk smoke` reports it as a failed request.
+- **A page with a form whose answer redirects to another origin**, such as an OAuth consent screen, sets a policy without `form-action`. Chromium applies that rule to the redirect too and blocks it, with nothing in the server log. Test clients ignore the policy, so tests stay green.
+
+Your policy replaces stk's whole line, so repeat the parts you keep.
