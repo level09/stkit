@@ -13,6 +13,7 @@ stk is built to be operated by coding agents. Every fact an agent needs has exac
 uv run stk inspect context --json    # Routes with auth and source, models with columns
 uv run stk inspect commands --json   # Every command and option
 uv run stk doctor --json             # Checkout state, each problem with its fix
+uv run stk inspect failures --json   # Unhandled exceptions, grouped, when STK_OBSERVE is on
 uv run stk new invoice               # The canonical CRUD module, as code
 ```
 

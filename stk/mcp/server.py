@@ -13,6 +13,7 @@ from jsonschema.exceptions import best_match
 from quart import Response, current_app, g
 
 import stk
+from stk import failures
 from stk.mcp import TOOLS, ToolError
 from stk.mcp.models import McpToken
 from stk.user.models import Activity, User
@@ -191,8 +192,9 @@ async def _call_tool(caller, rid, params):
         await Activity.register(user_id, "MCP Tool Call", audit | {"error": str(exc)})
         await db.commit()
         return _text(rid, str(exc), is_error=True)
-    except Exception:
+    except Exception as exc:
         log.exception("MCP tool %s failed", name)
+        failures.record(exc, "mcp", name)
         await db.rollback()
         await Activity.register(user_id, "MCP Tool Call", audit | {"error": "failed"})
         await db.commit()

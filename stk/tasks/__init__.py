@@ -22,6 +22,7 @@ from functools import partial
 from sqlalchemy import case, delete, select, update
 
 import stk.extensions as ext
+from stk import failures
 from stk.tasks.models import Job
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,8 @@ def _log_task_exception(task: asyncio.Task):
         logger.error(
             "Background task failed: %s", task.exception(), exc_info=task.exception()
         )
+        name = getattr(task.get_coro(), "__qualname__", "background task")
+        failures.record(task.exception(), "task", name)
 
 
 async def cleanup_expired_sessions(max_age=timedelta(hours=8)):
@@ -264,6 +267,8 @@ async def run_next(timeout=TIMEOUT):
         except Exception as exc:
             await session.rollback()
             logger.exception("Job %s (%s) failed", job_id, name)
+            if not isinstance(exc, JobFailed):
+                failures.record(exc, "job", name)
             retry = attempts < max_attempts and not isinstance(exc, JobFailed)
             await _release(
                 job_id,
@@ -316,6 +321,8 @@ async def work(timeout=TIMEOUT, until=None):
     except asyncio.CancelledError:
         if not stop.is_set():
             raise
+    finally:
+        await failures.flush()
 
 
 async def _drain(timeout, stop, until):

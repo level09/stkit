@@ -12,6 +12,7 @@ description: "Every environment variable stk reads, and the app config values be
 | `SECRET_KEY` | required | Signs sessions; also derives the TOTP encryption key unless `SECURITY_TOTP_ENCRYPTION_KEYS` is set. Startup fails without it. |
 | `SECURITY_PASSWORD_SALT` | required | Salt for password-related tokens. Startup fails without it. |
 | `STK_ENV` | `production` | `development` enables development-only features such as agent login. |
+| `STK_OBSERVE` | `False` | `True` groups unhandled exceptions in the database for `stk inspect failures`. See [Recording failures](/deployment#recording-failures). |
 | `QUART_DEBUG` | unset | `1` for the reloader and debug pages. Never in production. |
 | `STK_PUBLIC_URL` | unset | Public origin, e.g. `https://app.example.com`. Restricts accepted hosts, builds OAuth callbacks, and sets the allowed WebSocket origin. Set it in production. |
 | `SQLALCHEMY_DATABASE_URI` | SQLite at `instance/stk.db`, beside the app package | Use `postgresql+asyncpg://...` for PostgreSQL; plain `postgresql://` will not work. |

@@ -149,6 +149,20 @@ def build_context_report(app):
     }
 
 
+async def build_failures_report(limit):
+    """Return the failures STK_OBSERVE recorded, latest first."""
+    from sqlalchemy import func, select
+
+    import stk.extensions as ext
+    from stk.failures import StkFailure
+
+    async with ext.async_session_factory() as session:
+        total = await session.scalar(select(func.count()).select_from(StkFailure))
+        latest = select(StkFailure).order_by(StkFailure.last_seen.desc(), StkFailure.id)
+        rows = await session.scalars(latest.limit(limit))
+        return {"total": total, "failures": [row.to_dict() for row in rows]}
+
+
 def build_commands_report(root):
     """Return every stk command, walked from the live click tree under `root`."""
     import click

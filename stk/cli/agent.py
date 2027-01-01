@@ -9,10 +9,11 @@ from pathlib import Path
 import click
 
 import stk
-from stk.cli.base import cli_app, console
+from stk.cli.base import cli_app, console, run_async
 from stk.cli.reports import (
     build_commands_report,
     build_context_report,
+    build_failures_report,
     build_project_report_html,
     build_routes_report,
     build_verify_report,
@@ -52,6 +53,35 @@ def inspect_context(as_json):
     click.echo(
         f"Context: {len(report['routes'])} routes, {len(report['models'])} models"
     )
+
+
+@inspect_cmd.command("failures")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+@click.option(
+    "--limit", default=20, type=click.IntRange(1), help="Failures shown, latest first."
+)
+def inspect_failures(as_json, limit):
+    """Inspect the app's unhandled exceptions, grouped (needs STK_OBSERVE)."""
+    from sqlalchemy.exc import DBAPIError
+
+    observing = bool(cli_app().config.get("STK_OBSERVE"))
+    try:
+        report = run_async(build_failures_report(limit))
+    except DBAPIError as exc:
+        raise click.ClickException(f"{exc.orig}; try uv run stk db upgrade") from exc
+    if as_json:
+        click.echo(json.dumps({"observing": observing, **report}, indent=2))
+        return
+
+    for failure in report["failures"]:
+        click.echo(
+            f"{failure['id']}  {failure['count']}x  last {failure['last_seen']}  "
+            f"{failure['error']} at {failure['location']}  ({failure['name']})"
+        )
+    shown = len(report["failures"])
+    click.echo(f"{shown} of {report['total']} failures; --json adds each stack")
+    if not observing:
+        click.echo("Recording is off: set STK_OBSERVE=true in .env")
 
 
 @inspect_cmd.command("commands")

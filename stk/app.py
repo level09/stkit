@@ -25,6 +25,7 @@ from werkzeug.exceptions import HTTPException, NotFound
 from werkzeug.security import safe_join
 
 import stk.extensions as ext
+from stk import failures
 from stk.agent_login import agent_login_enabled, bp_agent_login
 from stk.extensions import session
 from stk.portal.views import portal
@@ -185,6 +186,7 @@ def register_extensions(app):
                 except Exception:
                     app.logger.exception("Error while disconnecting session pool")
 
+        await failures.flush()
         try:
             await asyncio.wait_for(ext.engine.dispose(), timeout=5)
         except TimeoutError:
@@ -415,6 +417,7 @@ def register_errorhandlers(app):
         code = error.code if isinstance(error, HTTPException) else 500
         if code == 500:
             logger.exception("Unhandled exception")
+            failures.record(error)
 
         if _is_api_request():
             return {

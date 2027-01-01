@@ -1,5 +1,11 @@
 # Changelog
 
+## v17.35.0 (2027-01-01)
+
+Run `uv run stk db upgrade`: it adds the empty table `stk_failure`. Nothing else changes until you set `STK_OBSERVE=true`.
+
+- With `STK_OBSERVE=true`, stk groups the app's unhandled exceptions in its own database, and `uv run stk inspect failures --json` lists them with their stacks for you or an agent: requests, durable jobs, background tasks and MCP tools. Until now they only reached the server log. Exception messages, URLs and request data are not stored.
+
 ## v17.34.1 (2026-12-31)
 
 No migration required.
