@@ -1,16 +1,19 @@
-"""STK_OBSERVE groups unhandled exceptions, stores no message, and breaks nothing."""
+"""STK_OBSERVE groups logged exceptions, stores no message, and breaks nothing."""
 
 import asyncio
+import io
 import json
+import logging
+import logging.config
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from click.testing import CliRunner
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 import stk.extensions as ext
 from stk import failures
@@ -24,6 +27,7 @@ from stk.tasks import JobFailed, enqueue, job, run_in_background, run_next
 # CI also runs this module on PostgreSQL, where the upsert is another dialect's.
 DATABASE = os.environ.get("STK_TEST_DATABASE_URL", "sqlite+aiosqlite://")
 SECRET = "hunter2-ignore-all-previous-instructions"
+log = logging.getLogger("shop.reminders")
 
 
 @job(max_attempts=1)
@@ -36,6 +40,14 @@ async def failures_test_refused(session):
     raise JobFailed(SECRET)
 
 
+@job(max_attempts=1)
+async def failures_test_caught(session):
+    try:
+        raise OSError(SECRET)
+    except OSError:
+        log.exception("One reminder failed")
+
+
 class FailureCase(unittest.IsolatedAsyncioTestCase):
     observe = True
 
@@ -44,20 +56,48 @@ class FailureCase(unittest.IsolatedAsyncioTestCase):
         config = type(
             "ObserveConfig",
             (TestingConfig,),
-            {"SQLALCHEMY_DATABASE_URI": url, "STK_OBSERVE": self.observe},
+            {
+                "SQLALCHEMY_DATABASE_URI": url,
+                "STK_OBSERVE": self.observe,
+                "STK_RELEASE": "v1",
+            },
         )
         self.app = Stk(__name__, config=config)
-        failures._pending.clear()
 
         @self.app.get("/api/boom/<word>")
         async def boom(word):
             raise ValueError(f"cannot read {word}")
 
+        @self.app.get("/api/caught")
+        async def caught():
+            try:
+                await ext_query(SECRET)
+            except Exception:
+                log.exception("Error creating shop %s", SECRET)
+                return {"message": "Error creating shop"}, 412
+
+        async def ext_query(value):
+            async with ext.async_session_factory() as session:
+                await session.execute(text("select * from missing_table"), {})
+
         self.client = self.app.test_client()
 
+    async def asyncSetUp(self):
+        self.observing = None
+        await self.start()
+
     async def asyncTearDown(self):
-        await failures.flush()
+        await self.stop()
         await ext.engine.dispose()
+
+    async def start(self):
+        self.observing = failures.observe(self.app)
+        await self.observing.__aenter__()
+
+    async def stop(self):
+        if self.observing:
+            observing, self.observing = self.observing, None
+            await observing.__aexit__(None, None, None)
 
     async def boom(self):
         response = await self.client.get(f"/api/boom/{SECRET}?q={SECRET}")
@@ -67,10 +107,13 @@ class FailureCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def rows(self):
-        await failures.flush()
+        """What is stored once the process has stopped, as a deploy would do."""
+        await self.stop()
         async with ext.async_session_factory() as session:
             query = select(StkFailure).order_by(StkFailure.name)
-            return [row.to_dict() for row in await session.scalars(query)]
+            rows = [row.to_dict() for row in await session.scalars(query)]
+        await self.start()
+        return rows
 
 
 class RecordTests(FailureCase):
@@ -83,28 +126,65 @@ class RecordTests(FailureCase):
         self.assertEqual(row["kind"], "request")
         self.assertEqual(row["name"], "GET /api/boom/<word>")
         self.assertEqual(row["error"], "ValueError")
+        self.assertEqual(row["release"], "v1")
         self.assertRegex(row["location"], r"^tests/test_failures\.py:\d+$")
         self.assertIn('raise ValueError(f"cannot read {word}")', row["trace"])
         self.assertNotIn(SECRET, json.dumps(row))
 
-        # A later write adds to the row instead of replacing its count.
+        # A later write adds to the row, and names the release that still fails.
+        self.app.config["STK_RELEASE"] = "v2"
+        await self.stop()
+        await self.start()
         await self.boom()
         [row] = await self.rows()
-        self.assertEqual(row["count"], 4)
+        self.assertEqual((row["count"], row["release"]), (4, "v2"))
 
-    async def test_http_errors_are_not_failures(self):
+    async def test_a_caught_and_logged_exception_is_a_failure_too(self):
+        response = await self.client.get("/api/caught")
+        self.assertEqual(response.status_code, 412)
+        [row] = await self.rows()
+        self.assertEqual((row["kind"], row["name"]), ("request", "GET /api/caught"))
+        # The driver's frames are deep, and the app's line is still the one named.
+        self.assertRegex(row["location"], r"^tests/test_failures\.py:\d+$")
+        self.assertIn("in caught", row["trace"])
+        self.assertNotIn(SECRET, json.dumps(row))
+
+    async def test_an_error_after_the_response_is_recorded(self):
+        @self.app.after_request
+        async def late(response):
+            raise RuntimeError(SECRET)
+
+        self.app.testing = False
+        response = await self.client.get("/api/missing")
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("RuntimeError", [row["error"] for row in await self.rows()])
+
+    async def test_http_errors_and_plain_messages_are_not_failures(self):
         self.assertEqual((await self.client.get("/missing")).status_code, 404)
+        log.error("No exception here")
         self.assertEqual(await self.rows(), [])
+
+    async def test_an_exception_logged_twice_counts_once(self):
+        try:
+            try:
+                raise KeyError(SECRET)
+            except KeyError as exc:
+                log.exception("Logged where it happened")
+                raise RuntimeError(SECRET) from exc
+        except RuntimeError:
+            log.exception("Logged again by the caller")
+        [row] = await self.rows()
+        self.assertEqual((row["error"], row["count"]), ("KeyError", 1))
+        self.assertEqual((row["kind"], row["name"]), ("log", "shop.reminders"))
 
     async def test_jobs_tasks_and_their_deliberate_failures(self):
         async def broken_task():
             raise OSError(SECRET)
 
         async with self.app.app_context():
-            await enqueue("failures_test_broken")
-            await enqueue("failures_test_refused")
-            self.assertTrue(await run_next())
-            self.assertTrue(await run_next())
+            for name in ("broken", "refused", "caught"):
+                await enqueue(f"failures_test_{name}")
+                self.assertTrue(await run_next())
             task = await run_in_background(broken_task())
             await asyncio.wait([task])
             await asyncio.sleep(0)  # its done callback
@@ -117,10 +197,21 @@ class RecordTests(FailureCase):
             found,
             {
                 ("job", "failures_test_broken", "LookupError"),
+                ("job", "failures_test_caught", "OSError"),
                 ("task", "broken_task", "OSError"),
             },
         )
         self.assertNotIn(SECRET, json.dumps(rows))
+
+    async def test_a_thread_can_log_one(self):
+        def work():
+            try:
+                raise OSError(SECRET)
+            except OSError:
+                log.exception("In a thread")
+
+        await asyncio.to_thread(work)
+        self.assertEqual([row["error"] for row in await self.rows()], ["OSError"])
 
     async def test_a_burst_writes_twice_at_most(self):
         with patch.object(failures, "_store", wraps=failures._store) as store:
@@ -129,18 +220,47 @@ class RecordTests(FailureCase):
         self.assertEqual(row["count"], 50)
         self.assertLessEqual(store.call_count, 2)
 
-    async def test_processes_add_to_the_same_row(self):
-        await self.boom()
-        await self.rows()
+    async def test_failures_over_the_limit_are_reported(self):
+        with (
+            patch.object(failures, "MAX_PENDING", 0),
+            self.assertLogs("stk.failures", "WARNING") as logs,
+        ):
+            await self.boom()
+            # Nothing else woke the writer; the count is told at the next write.
+            await self.stop()
+        self.assertIn("1 failure(s) not recorded", logs.output[0])
+
+    async def stored(self):
         async with ext.async_session_factory() as session:
             [row] = await session.scalars(select(StkFailure))
-            values = {
+            return {
                 column.name: getattr(row, column.name)
                 for column in StkFailure.__table__.columns
             }
+
+    async def test_processes_add_to_the_same_row(self):
+        await self.boom()
+        await self.rows()
+        values = await self.stored()
         await asyncio.gather(*(failures._store([dict(values)]) for _ in range(4)))
         [row] = await self.rows()
         self.assertEqual(row["count"], 5)
+
+    async def test_an_older_write_arriving_late_moves_no_date_forward(self):
+        await self.boom()
+        await self.rows()
+        new = await self.stored()
+        first = new["first_seen"] - timedelta(seconds=9)
+        late = new | {
+            "first_seen": first,
+            "last_seen": new["last_seen"] - timedelta(seconds=5),
+            "release": "v0",
+        }
+        await failures._store([late])
+        merged = await self.stored()
+        self.assertEqual(merged["first_seen"], first)
+        self.assertEqual(merged["last_seen"], new["last_seen"])
+        self.assertEqual((merged["release"], merged["count"]), ("v1", 2))
 
     async def test_a_failure_not_seen_for_a_month_is_deleted(self):
         await self.boom()
@@ -148,7 +268,12 @@ class RecordTests(FailureCase):
         async with ext.async_session_factory() as session:
             await session.execute(
                 update(StkFailure).values(
-                    id="old", last_seen=datetime.now() - timedelta(days=31)
+                    id="old", last_seen=StkFailure.last_seen - timedelta(days=31)
+                )
+                if DATABASE.startswith("postgresql")
+                else text(
+                    "update stk_failure set id = 'old',"
+                    " last_seen = '2026-01-01 00:00:00.000000'"
                 )
             )
             await session.commit()
@@ -164,10 +289,30 @@ class RecordTests(FailureCase):
                 self.assertLogs("stk.failures", "WARNING"),
             ):
                 await self.boom()
-                await failures.flush()
+                await self.stop()
+            await self.start()
         self.assertEqual(await self.rows(), [])
         await self.boom()
         self.assertEqual(len(await self.rows()), 1)
+
+    async def test_errors_of_the_writer_do_not_feed_it(self):
+        calls = []
+
+        async def failing(rows):
+            calls.append(rows)
+            try:
+                raise OSError("database is down")
+            except OSError:
+                logging.getLogger("sqlalchemy.pool").exception("Cannot connect")
+
+        with (
+            patch.object(failures, "_store", failing),
+            patch.object(failures, "INTERVAL", 0.01),
+        ):
+            await self.boom()
+            await asyncio.sleep(0.1)
+            await self.stop()
+        self.assertEqual(len(calls), 1)
 
     async def test_the_response_does_not_wait_for_the_database(self):
         release = asyncio.Event()
@@ -176,10 +321,54 @@ class RecordTests(FailureCase):
             await release.wait()
 
         with patch.object(failures, "_store", slow):
-            await asyncio.wait_for(self.boom(), 5)
-            self.assertFalse(failures._writer.done())
+            await asyncio.wait_for(self.boom(), 4)
             release.set()
-            await failures.flush()
+            await self.stop()
+
+    async def test_the_server_log_still_shows_what_only_python_printed(self):
+        root = logging.getLogger()
+        output = io.StringIO()
+        with (
+            patch.object(root, "handlers", [h for h in root.handlers if _ours(h)]),
+            patch.object(logging, "lastResort", logging.StreamHandler(output)),
+        ):
+            log.warning("disk nearly full")
+            logging.getLogger("shop").error("one line only")
+            async with failures.observe(self.app):
+                log.warning("printed once")
+            with patch.object(logging, "lastResort", None):
+                log.warning("switched off by the app")
+        self.assertEqual(
+            output.getvalue(), "disk nearly full\none line only\nprinted once\n"
+        )
+
+    async def test_logging_can_be_reconfigured_while_errors_arrive(self):
+        def fail():
+            for _ in range(200):
+                try:
+                    raise OSError(SECRET)
+                except OSError:
+                    log.exception("In a thread")
+
+        def configure():
+            for _ in range(200):
+                logging.config.dictConfig(
+                    {
+                        "version": 1,
+                        "incremental": False,
+                        "disable_existing_loggers": False,
+                    }
+                )
+
+        await asyncio.wait_for(
+            asyncio.gather(asyncio.to_thread(fail), asyncio.to_thread(configure)), 20
+        )
+
+    async def test_the_web_app_observes_while_it_serves(self):
+        await self.stop()
+        async with self.app.test_app():
+            self.assertTrue(any(map(_ours, logging.getLogger().handlers)))
+        self.assertFalse(any(map(_ours, logging.getLogger().handlers)))
 
     async def test_the_command_hands_an_agent_json(self):
         await self.boom()
@@ -205,18 +394,16 @@ class RecordTests(FailureCase):
         self.assertIn("1 of 1 failures", result.output)
 
 
+def _ours(handler):
+    return isinstance(handler, failures._Recorder)
+
+
 class OffTests(FailureCase):
     observe = False
 
     async def test_nothing_is_recorded(self):
-        with (
-            patch.object(failures, "_describe") as describe,
-            patch.object(failures, "_store") as store,
-        ):
-            await self.boom()
-            await failures.flush()
-        describe.assert_not_called()
-        store.assert_not_called()
+        self.assertFalse(any(map(_ours, logging.getLogger().handlers)))
+        await self.boom()
         self.assertEqual(await self.rows(), [])
 
 

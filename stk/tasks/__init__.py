@@ -45,6 +45,8 @@ LEASE_GRACE = timedelta(seconds=60)
 class JobFailed(Exception):
     """Raise in a job to fail it for good: rolled back and recorded, never retried."""
 
+    stk_seen = True  # raised on purpose, so stk.failures leaves it out
+
 
 async def run_in_background(coro):
     """Fire-and-forget async task with error logging.
@@ -52,10 +54,11 @@ async def run_in_background(coro):
     Use for work that doesn't need a result: emails, webhooks, cache warming, etc.
     The task runs in the current event loop, no extra processes, no Redis.
     """
-    task = asyncio.create_task(coro)
-    _background.add(task)
-    task.add_done_callback(_background.discard)
-    task.add_done_callback(_log_task_exception)
+    with failures.operation("task", getattr(coro, "__qualname__", "background task")):
+        task = asyncio.create_task(coro)
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+        task.add_done_callback(_log_task_exception)
     return task
 
 
@@ -86,8 +89,6 @@ def _log_task_exception(task: asyncio.Task):
         logger.error(
             "Background task failed: %s", task.exception(), exc_info=task.exception()
         )
-        name = getattr(task.get_coro(), "__qualname__", "background task")
-        failures.record(task.exception(), "task", name)
 
 
 async def cleanup_expired_sessions(max_age=timedelta(hours=8)):
@@ -127,7 +128,9 @@ def job(fn=None, *, timeout=None, max_attempts=None):
         raise ValueError(f"job {fn.__name__!r} is already registered")
     # Here, because a bad timeout would otherwise break every claim in the queue.
     if timeout is not None and not 0 < timeout <= YEAR:
-        raise ValueError(f"job {fn.__name__!r}: timeout is over 0, up to {YEAR} seconds")
+        raise ValueError(
+            f"job {fn.__name__!r}: timeout is over 0, up to {YEAR} seconds"
+        )
     if max_attempts is not None and (type(max_attempts) is not int or max_attempts < 1):
         raise ValueError(f"job {fn.__name__!r}: max_attempts must be 1 or more")
     JOBS[fn.__name__] = fn
@@ -237,7 +240,8 @@ async def run_next(timeout=TIMEOUT):
     async with ext.async_session_factory() as session:
         try:
             global _running
-            _running = asyncio.create_task(JOBS[name](session, **payload))
+            with failures.operation("job", name):
+                _running = asyncio.create_task(JOBS[name](session, **payload))
             try:
                 # wait_for cancels the job itself on timeout or when this is cancelled.
                 await asyncio.wait_for(_running, TIMEOUTS.get(name, timeout))
@@ -266,9 +270,8 @@ async def run_next(timeout=TIMEOUT):
             raise
         except Exception as exc:
             await session.rollback()
-            logger.exception("Job %s (%s) failed", job_id, name)
-            if not isinstance(exc, JobFailed):
-                failures.record(exc, "job", name)
+            with failures.operation("job", name):
+                logger.exception("Job %s (%s) failed", job_id, name)
             retry = attempts < max_attempts and not isinstance(exc, JobFailed)
             await _release(
                 job_id,
@@ -321,8 +324,6 @@ async def work(timeout=TIMEOUT, until=None):
     except asyncio.CancelledError:
         if not stop.is_set():
             raise
-    finally:
-        await failures.flush()
 
 
 async def _drain(timeout, stop, until):

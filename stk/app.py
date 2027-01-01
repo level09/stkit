@@ -158,7 +158,8 @@ def register_extensions(app):
 
     @app.while_serving
     async def _lifespan():
-        yield
+        async with failures.observe(app):
+            yield
         # quart-session initializes backend connections in before_serving,
         # but doesn't close them on shutdown. Ensure we always release them
         # so Ctrl+C exits cleanly in dev.
@@ -186,7 +187,6 @@ def register_extensions(app):
                 except Exception:
                     app.logger.exception("Error while disconnecting session pool")
 
-        await failures.flush()
         try:
             await asyncio.wait_for(ext.engine.dispose(), timeout=5)
         except TimeoutError:
@@ -417,7 +417,6 @@ def register_errorhandlers(app):
         code = error.code if isinstance(error, HTTPException) else 500
         if code == 500:
             logger.exception("Unhandled exception")
-            failures.record(error)
 
         if _is_api_request():
             return {

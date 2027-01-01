@@ -61,7 +61,7 @@ def inspect_context(as_json):
     "--limit", default=20, type=click.IntRange(1), help="Failures shown, latest first."
 )
 def inspect_failures(as_json, limit):
-    """Inspect the app's unhandled exceptions, grouped (needs STK_OBSERVE)."""
+    """Inspect the app's logged exceptions, grouped (needs STK_OBSERVE)."""
     from sqlalchemy.exc import DBAPIError
 
     observing = bool(cli_app().config.get("STK_OBSERVE"))

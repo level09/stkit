@@ -265,9 +265,10 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_crashed_tool_is_recorded_as_a_failure(self):
         secret = await self.token()
         self.app.config["STK_OBSERVE"] = True
-        response = await self.call(secret, rpc("tools/call", {"name": "test.crash"}))
+        async with failures.observe(self.app):
+            call = rpc("tools/call", {"name": "test.crash"})
+            response = await self.call(secret, call)
         self.assertTrue((await response.get_json())["result"]["isError"])
-        await failures.flush()
         row = await self.scalar(select(failures.StkFailure))
         self.assertEqual(
             (row.kind, row.name, row.error), ("mcp", "test.crash", "KeyError")

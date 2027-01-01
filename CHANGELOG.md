@@ -4,7 +4,8 @@
 
 Run `uv run stk db upgrade`: it adds the empty table `stk_failure`. Nothing else changes until you set `STK_OBSERVE=true`.
 
-- With `STK_OBSERVE=true`, stk groups the app's unhandled exceptions in its own database, and `uv run stk inspect failures --json` lists them with their stacks for you or an agent: requests, durable jobs, background tasks and MCP tools. Until now they only reached the server log. Exception messages, URLs and request data are not stored.
+- With `STK_OBSERVE=true`, stk groups the exceptions your app logs in its own database, and `uv run stk inspect failures --json` lists them with their stacks and the release that last failed, for you or an agent. That includes exceptions your code catches, logs and carries on from, without changing that code. Until now they only reached the server log. Exception messages, URLs and request data are not stored.
+- The docs have the steps from a recorded failure to a verified fix: [Fixing a production failure](https://docs.stkit.dev/ai-coding/#fixing-a-production-failure).
 
 ## v17.34.1 (2026-12-31)
 

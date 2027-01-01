@@ -194,7 +194,7 @@ Inspect routes and models as one agent-readable contract.
 
 `stk inspect failures [OPTIONS]`
 
-Inspect the app's unhandled exceptions, grouped (needs STK_OBSERVE).
+Inspect the app's logged exceptions, grouped (needs STK_OBSERVE).
 
 | Option | Description |
 |---|---|

@@ -1,4 +1,4 @@
-"""stk failures: unhandled exceptions, grouped, while STK_OBSERVE is on."""
+"""stk failures: logged exceptions, grouped, while STK_OBSERVE is on."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -18,6 +18,7 @@ def upgrade() -> None:
         sa.Column("error", sa.String(length=255), nullable=False),
         sa.Column("location", sa.String(length=255), nullable=False),
         sa.Column("trace", sa.Text(), nullable=False),
+        sa.Column("release", sa.String(length=64), nullable=False),
         sa.Column("count", sa.Integer(), nullable=False),
         sa.Column("first_seen", sa.DateTime(), nullable=False),
         sa.Column("last_seen", sa.DateTime(), nullable=False),
