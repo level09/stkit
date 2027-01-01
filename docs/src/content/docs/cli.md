@@ -190,6 +190,17 @@ Inspect routes and models as one agent-readable contract.
 |---|---|
 | `--json` | Emit JSON. |
 
+### `stk inspect failures`
+
+`stk inspect failures [OPTIONS]`
+
+Inspect the app's logged exceptions, grouped (needs STK_OBSERVE).
+
+| Option | Description |
+|---|---|
+| `--json` | Emit JSON. |
+| `--limit` | Failures shown, latest first. |
+
 ### `stk inspect routes`
 
 `stk inspect routes [OPTIONS]`

@@ -122,6 +122,7 @@ def _require_free_port(host, port):
 )
 def worker(timeout):
     """Run queued durable jobs until stopped (SIGTERM or Ctrl-C)."""
+    from stk.failures import observe
     from stk.tasks import work
 
     app = cli_app()
@@ -135,7 +136,8 @@ def worker(timeout):
     async def run():
         # Jobs use current_app (mail, file store, config) like a request does.
         async with app.app_context():
-            await work(timeout, until)
+            async with observe(app):
+                await work(timeout, until)
 
     console.print("[green]Worker started[/]")
     run_async(run())

@@ -23,6 +23,7 @@ LEGACY = {
 class ModelNameTests(unittest.TestCase):
     def test_new_core_models_carry_the_stk_prefix(self):
         """A generic core name breaks every app with a model of that name."""
+        import stk.failures  # noqa: F401
         import stk.files.models  # noqa: F401
         import stk.mcp.models  # noqa: F401
         import stk.notification.models  # noqa: F401

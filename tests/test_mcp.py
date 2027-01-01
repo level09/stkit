@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 import stk.extensions as ext
 import stk.mcp
+from stk import failures
 from stk.app import Stk
 from stk.mcp import ToolError, tool
 from stk.mcp.models import McpToken
@@ -46,6 +47,11 @@ async def refuse(arguments):
     g.db_session.add(Role(name="written-then-rolled-back"))
     await g.db_session.flush()
     raise ToolError("Nothing to do")
+
+
+@tool("test.crash", "Fails by accident.", {"type": "object"})
+async def crash(arguments):
+    return arguments["missing"]
 
 
 def rpc(method, params=None, rid=1):
@@ -255,6 +261,18 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
 
         response = await self.call(secret, rpc("tools/call", {"name": "nope"}))
         self.assertEqual((await response.get_json())["error"]["code"], -32602)
+
+    async def test_a_crashed_tool_is_recorded_as_a_failure(self):
+        secret = await self.token()
+        self.app.config["STK_OBSERVE"] = True
+        async with failures.observe(self.app):
+            call = rpc("tools/call", {"name": "test.crash"})
+            response = await self.call(secret, call)
+        self.assertTrue((await response.get_json())["result"]["isError"])
+        row = await self.scalar(select(failures.StkFailure))
+        self.assertEqual(
+            (row.kind, row.name, row.error), ("mcp", "test.crash", "KeyError")
+        )
 
     async def test_modern_requests_check_mirrored_headers(self):
         secret = await self.token()

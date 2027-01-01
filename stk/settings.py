@@ -104,6 +104,10 @@ class Config:
     # stk's Users, Roles, Activity and Jobs pages with their APIs. An app that
     # manages accounts under its own rules sets False, and none of them exist.
     STK_ADMIN_PAGES = True
+    # Group logged exceptions in the stk_failure table, for stk inspect failures.
+    STK_OBSERVE = os.environ.get("STK_OBSERVE", "False").lower() == "true"
+    # The deployed version those rows name; unset, the checkout's git commit.
+    STK_RELEASE = os.environ.get("STK_RELEASE")
     STK_ENABLE_AGENT_LOGIN = (
         os.environ.get("STK_ENABLE_AGENT_LOGIN", "False").lower() == "true"
         or os.environ.get("STK_ENABLE_AGENT_LOGIN") == "1"
@@ -166,6 +170,7 @@ class TestingConfig(Config):
     SECURITY_PASSWORD_BREACH_CHECK = False
     SECURITY_REGISTERABLE = False
     QUART_RATE_LIMITER_ENABLED = False
+    STK_OBSERVE = False
     DISABLE_MULTIPLE_SESSIONS = False
     STK_ENABLE_AGENT_LOGIN = False
     STK_AGENT_LOGIN_MAX_TTL_SECONDS = 60

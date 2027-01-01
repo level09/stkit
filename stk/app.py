@@ -25,6 +25,7 @@ from werkzeug.exceptions import HTTPException, NotFound
 from werkzeug.security import safe_join
 
 import stk.extensions as ext
+from stk import failures
 from stk.agent_login import agent_login_enabled, bp_agent_login
 from stk.extensions import session
 from stk.portal.views import portal
@@ -157,7 +158,8 @@ def register_extensions(app):
 
     @app.while_serving
     async def _lifespan():
-        yield
+        async with failures.observe(app):
+            yield
         # quart-session initializes backend connections in before_serving,
         # but doesn't close them on shutdown. Ensure we always release them
         # so Ctrl+C exits cleanly in dev.

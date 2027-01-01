@@ -13,6 +13,7 @@ stk is built to be operated by coding agents. Every fact an agent needs has exac
 uv run stk inspect context --json    # Routes with auth and source, models with columns
 uv run stk inspect commands --json   # Every command and option
 uv run stk doctor --json             # Checkout state, each problem with its fix
+uv run stk inspect failures --json   # Logged exceptions, grouped, when STK_OBSERVE is on
 uv run stk new invoice               # The canonical CRUD module, as code
 ```
 
@@ -43,6 +44,18 @@ Documentation that nothing checks is a guess with a date on it. `stk verify` fai
 Every failure names the fix. Change behavior and its docs page in the same commit, and the gate tells you which one you forgot.
 
 Whether all of this helps is measured, not assumed. `bench/` in stk's repository is a benchmark of tickets, each with one requirement it never states and checks the agent never sees, run against a fresh app with and without stk's `CLAUDE.md` and skills (`bench/README.md`).
+
+## Fixing a production failure
+
+With `STK_OBSERVE=true`, [an app records its failures](/deployment#recording-failures). That list is where an agent starts improving an app from what really breaks in it:
+
+1. **Read** `uv run stk inspect failures --json` on the server. Pick one by what it costs users, not by `count` alone.
+2. **Reproduce it first.** At the commit in `release`, write a test that fails with the same exception at the same place. If you cannot, report what you tried and stop: a fix for a failure nobody reproduced is a guess.
+3. **Fix the cause**, not the symptom. Catching the exception only hides it. The new test passes, and so do the others, unchanged.
+4. **A person reviews and merges.** The agent never deploys, and never edits the checks that judge it.
+5. **Check it after the deploy.** The fix holds while `release` of that row stays older than the fix. If the failing line changed, look for a new row at the same place too.
+
+A failure that stk caused or its docs should have prevented goes in `.stk/lessons.md`, so the next app does not meet it.
 
 ## Several agents in one repository
 
